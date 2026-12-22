@@ -64,19 +64,24 @@
         </div>
 
         <div class="detail-readings">
-            <h2>Lecturas</h2>
+            <div class="reading-section-header">
+                <h2>Lecturas</h2>
+                {% if readings %}
+                    <span class="reading-count-badge">{{ readings|length }} lectura{{ 's' if readings|length != 1 else '' }}</span>
+                {% endif %}
+            </div>
             {% if readings %}
                 <div class="reading-list">
                     {% for r in readings %}
                     <div class="reading-row" id="reading-{{ r['id'] }}">
-                        <div class="reading-row-view">
+                        <div class="reading-row-view" id="reading-view-{{ r['id'] }}">
                             <div class="reading-row-main">
                                 {% if r['rating'] %}{{ macros.stars_display(r['rating']) }}{% else %}<span class="no-rating">Sin calificar</span>{% endif %}
-                                {% if r['date_read'] %}<span class="reading-date">{{ r['date_read'] }}</span>{% else %}<span class="reading-date reading-date-empty">Sin fecha</span>{% endif %}
+                                {% if r['date_read'] %}<span class="reading-date">{{ r['date_read'] }}</span>{% else %}<span class="reading-date reading-date-empty">Leído (sin fecha)</span>{% endif %}
                             </div>
                             {% if r['note'] %}<p class="reading-note">{{ r['note'] }}</p>{% endif %}
                             <div class="reading-row-actions">
-                                <button type="button" class="link-inline reading-edit-toggle" data-target="reading-form-{{ r['id'] }}">Editar</button>
+                                <button type="button" class="link-inline reading-edit-toggle" data-target="reading-form-{{ r['id'] }}" data-view="reading-view-{{ r['id'] }}">Editar</button>
                                 <form method="POST" action="{{ url_for('delete_reading_route', book_id=book['id'], reading_id=r['id']) }}"
                                       onsubmit="return confirm('¿Eliminar esta lectura?');" class="inline-form">
                                     <button type="submit" class="link-inline link-danger">Eliminar</button>
@@ -92,25 +97,33 @@
                                 </div>
                                 <div class="form-field">
                                     <label>Calificación</label>
-                                    <select name="rating">
-                                        <option value="0" {{ 'selected' if not r['rating'] }}>Sin calificar</option>
-                                        {% for opt in rating_options %}
-                                        <option value="{{ opt }}" {{ 'selected' if r['rating'] == opt }}>{{ opt|fmt_rating }} ★</option>
+                                    <div class="star-input">
+                                        {% for i in range(1, 6) %}
+                                        <span class="star" data-val="{{ i }}">
+                                            <span class="star-bg">★</span>
+                                            <span class="star-fill">★</span>
+                                        </span>
                                         {% endfor %}
-                                    </select>
+                                        <span class="rating-label">{{ (r['rating']|fmt_rating + ' / 5') if r['rating'] else 'Sin calificar' }}</span>
+                                        <button type="button" class="star-clear">Quitar</button>
+                                        <input type="hidden" name="rating" class="rating-value" value="{{ r['rating'] or 0 }}">
+                                    </div>
                                 </div>
                             </div>
                             <div class="form-field">
                                 <label>Nota (opcional)</label>
-                                <input type="text" name="note" maxlength="300" value="{{ r['note'] or '' }}" placeholder="Relectura, distinta impresión, etc.">
+                                <input type="text" name="note" maxlength="300" value="{{ r['note'] or '' }}" placeholder="Relectura, distinta impresión, qué te pareció…">
                             </div>
-                            <button type="submit" class="btn btn-primary btn-small">Guardar lectura</button>
+                            <div class="reading-form-actions">
+                                <button type="submit" class="btn btn-primary btn-small">Guardar lectura</button>
+                                <button type="button" class="btn btn-ghost btn-small reading-edit-cancel" data-target="reading-form-{{ r['id'] }}" data-view="reading-view-{{ r['id'] }}">Cancelar</button>
+                            </div>
                         </form>
                     </div>
                     {% endfor %}
                 </div>
             {% else %}
-                <p class="empty-hint">Todavía no hay lecturas registradas.</p>
+                <p class="empty-hint">Todavía no hay lecturas registradas para este libro.</p>
             {% endif %}
 
             <button type="button" class="btn btn-ghost btn-small" id="new-reading-toggle">+ Agregar lectura</button>
@@ -118,23 +131,31 @@
                 <div class="form-row form-row-split">
                     <div class="form-field">
                         <label>Fecha</label>
-                        <input type="date" name="date_read" max="{{ today }}">
+                        <input type="date" name="date_read" max="{{ today }}" value="{{ today }}">
                     </div>
                     <div class="form-field">
                         <label>Calificación</label>
-                        <select name="rating">
-                            <option value="0" selected>Sin calificar</option>
-                            {% for opt in rating_options %}
-                            <option value="{{ opt }}">{{ opt|fmt_rating }} ★</option>
+                        <div class="star-input">
+                            {% for i in range(1, 6) %}
+                            <span class="star" data-val="{{ i }}">
+                                <span class="star-bg">★</span>
+                                <span class="star-fill">★</span>
+                            </span>
                             {% endfor %}
-                        </select>
+                            <span class="rating-label">Sin calificar</span>
+                            <button type="button" class="star-clear">Quitar</button>
+                            <input type="hidden" name="rating" class="rating-value" value="0">
+                        </div>
                     </div>
                 </div>
                 <div class="form-field">
                     <label>Nota (opcional)</label>
-                    <input type="text" name="note" maxlength="300" placeholder="Relectura, distinta impresión, etc.">
+                    <input type="text" name="note" maxlength="300" placeholder="Relectura, distinta impresión, qué te pareció…">
                 </div>
-                <button type="submit" class="btn btn-primary btn-small">Guardar lectura</button>
+                <div class="reading-form-actions">
+                    <button type="submit" class="btn btn-primary btn-small">Guardar lectura</button>
+                    <button type="button" class="btn btn-ghost btn-small" id="new-reading-cancel">Cancelar</button>
+                </div>
             </form>
         </div>
 
@@ -158,15 +179,4 @@
 </div>
 {% endblock %}
 
-{% block scripts %}
-<script>
-document.getElementById('new-reading-toggle').addEventListener('click', function () {
-    document.getElementById('new-reading-form').classList.toggle('hidden');
-});
-document.querySelectorAll('.reading-edit-toggle').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-        document.getElementById(btn.dataset.target).classList.toggle('hidden');
-    });
-});
-</script>
-{% endblock %}
+{% block scripts %}{% endblock %}

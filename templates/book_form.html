@@ -64,27 +64,35 @@
                 </div>
 
                 {% if not book %}
-                <div class="form-field">
-                    <label for="date_read">Fecha de lectura</label>
-                    <input type="date" id="date_read" name="date_read" max="{{ today }}"
-                           value="{{ v['date_read'] if v and v['date_read'] else '' }}">
-                    <span class="field-hint">Dejalo vacío si todavía no lo leíste. Después vas a poder agregar más lecturas desde la ficha del libro.</span>
-                </div>
-
-                <div class="form-field">
-                    <label>Calificación</label>
-                    <div class="star-input" id="rating-widget">
-                        {% for i in range(1, 6) %}
-                        <span class="star" data-val="{{ i }}">
-                            <span class="star-bg">★</span>
-                            <span class="star-fill">★</span>
-                        </span>
-                        {% endfor %}
-                        <span class="rating-label" id="rating-label">Sin calificar</span>
-                        <button type="button" class="star-clear" id="rating-clear">Quitar</button>
-                        <input type="hidden" name="rating" id="rating-value" value="{{ v['rating'] if v and v['rating'] else 0 }}">
+                <div class="reading-init-box">
+                    <span class="reading-init-title">Primera lectura (opcional)</span>
+                    <div class="form-row form-row-split">
+                        <div class="form-field">
+                            <label for="date_read">Fecha de lectura</label>
+                            <input type="date" id="date_read" name="date_read" max="{{ today }}"
+                                   value="{{ v['date_read'] if v and v['date_read'] else '' }}">
+                        </div>
+                        <div class="form-field">
+                            <label>Calificación</label>
+                            <div class="star-input">
+                                {% for i in range(1, 6) %}
+                                <span class="star" data-val="{{ i }}">
+                                    <span class="star-bg">★</span>
+                                    <span class="star-fill">★</span>
+                                </span>
+                                {% endfor %}
+                                <span class="rating-label">Sin calificar</span>
+                                <button type="button" class="star-clear">Quitar</button>
+                                <input type="hidden" name="rating" class="rating-value" value="{{ v['rating'] if v and v['rating'] else 0 }}">
+                            </div>
+                        </div>
                     </div>
-                    <span class="field-hint">Hacé clic en la mitad izquierda de una estrella para calificar con media estrella.</span>
+                    <div class="form-field">
+                        <label for="reading_note">Nota de lectura</label>
+                        <input type="text" id="reading_note" name="note" maxlength="300"
+                               placeholder="Primera lectura, edición especial, qué te pareció…">
+                    </div>
+                    <span class="field-hint">Dejalo vacío si todavía no lo leíste. Después vas a poder agregar más lecturas desde la ficha del libro.</span>
                 </div>
                 {% else %}
                 <div class="form-field">

@@ -77,6 +77,21 @@
         </div>
     </form>
 
+    <div class="card-form backup-box" id="actualizaciones">
+        <div class="update-header">
+            <div>
+                <h2>Actualizaciones</h2>
+                <p class="field-hint">Versión instalada: <code>v{{ app_version }}</code></p>
+            </div>
+            <button type="button" class="btn btn-ghost" id="check-updates-btn">Buscar actualizaciones</button>
+        </div>
+        <div id="update-status" class="update-status hidden"></div>
+        <pre id="update-notes" class="update-notes hidden"></pre>
+        <div id="update-actions" class="update-actions hidden">
+            <button type="button" class="btn btn-primary" id="apply-update-btn">Descargar e instalar actualización</button>
+        </div>
+    </div>
+
     <div class="card-form backup-box">
         <h2>Copia de seguridad</h2>
         <p class="field-hint">

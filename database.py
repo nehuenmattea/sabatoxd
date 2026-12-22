@@ -79,6 +79,7 @@ def get_db():
     if "db" not in g:
         g.db = sqlite3.connect(DB_PATH)
         g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA busy_timeout = 5000")
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
 
@@ -200,9 +201,31 @@ def init_db():
     )
 
     # Migraciones para bases de datos creadas con versiones anteriores
+    _ensure_column(conn, "books", "author", "TEXT")
+    _ensure_column(conn, "books", "year", "INTEGER")
+    _ensure_column(conn, "books", "pages", "INTEGER")
+    _ensure_column(conn, "books", "date_read", "TEXT")
+    _ensure_column(conn, "books", "rating", "REAL DEFAULT 0")
+    _ensure_column(conn, "books", "cover_path", "TEXT")
+    _ensure_column(conn, "books", "description", "TEXT")
+    _ensure_column(conn, "books", "created_at", "TEXT")
     _ensure_column(conn, "lists", "background_path", "TEXT")
     _ensure_column(conn, "lists", "description", "TEXT")
-    _ensure_column(conn, "books", "description", "TEXT")
+    _ensure_column(conn, "lists", "created_at", "TEXT")
+
+    # Índices para acelerar filtros, ordenamientos y joins
+    conn.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_book_genres_book ON book_genres(book_id);
+        CREATE INDEX IF NOT EXISTS idx_book_genres_genre ON book_genres(genre_id);
+        CREATE INDEX IF NOT EXISTS idx_book_authors_book ON book_authors(book_id);
+        CREATE INDEX IF NOT EXISTS idx_book_authors_author ON book_authors(author_id);
+        CREATE INDEX IF NOT EXISTS idx_book_readings_book ON book_readings(book_id);
+        CREATE INDEX IF NOT EXISTS idx_list_books_list ON list_books(list_id);
+        CREATE INDEX IF NOT EXISTS idx_list_books_book ON list_books(book_id);
+        CREATE INDEX IF NOT EXISTS idx_list_notes_list ON list_notes(list_id);
+        """
+    )
 
     # Sembrar géneros por defecto solo si la tabla está vacía
     count = conn.execute("SELECT COUNT(*) FROM genres").fetchone()[0]
@@ -244,7 +267,7 @@ def init_db():
     # book_readings todavía.
     orphan_readings = conn.execute(
         """SELECT id, date_read, rating FROM books
-           WHERE (rating IS NOT NULL AND rating > 0) OR (date_read IS NOT NULL AND date_read != '')
+           WHERE ((rating IS NOT NULL AND rating > 0) OR (date_read IS NOT NULL AND date_read != ''))
              AND id NOT IN (SELECT DISTINCT book_id FROM book_readings)"""
     ).fetchall()
     for book_id, date_read, rating in orphan_readings:
@@ -364,7 +387,12 @@ def get_lists_for_book(book_id):
 def get_stats():
     db = get_db()
     total = db.execute("SELECT COUNT(*) FROM books").fetchone()[0]
-    read = db.execute("SELECT COUNT(*) FROM books WHERE date_read IS NOT NULL AND date_read != ''").fetchone()[0]
+    read = db.execute(
+        """SELECT COUNT(DISTINCT id) FROM books
+           WHERE (date_read IS NOT NULL AND date_read != '')
+              OR rating > 0
+              OR id IN (SELECT DISTINCT book_id FROM book_readings)"""
+    ).fetchone()[0]
     avg_rating = db.execute("SELECT AVG(rating) FROM books WHERE rating > 0").fetchone()[0]
     total_lists = db.execute("SELECT COUNT(*) FROM lists").fetchone()[0]
     return {
@@ -400,7 +428,14 @@ def set_book_authors(book_id, names):
     db = get_db()
     names = list(dict.fromkeys([n.strip() for n in names if n.strip()]))  # únicos, en orden
 
-    author_ids = [get_or_create_author(n) for n in names]
+    author_ids = []
+    for name in names:
+        row = db.execute("SELECT id FROM authors WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
+        if row:
+            author_ids.append(row["id"])
+        else:
+            cur = db.execute("INSERT INTO authors (name) VALUES (?)", (name,))
+            author_ids.append(cur.lastrowid)
 
     db.execute("DELETE FROM book_authors WHERE book_id = ?", (book_id,))
     db.executemany(
@@ -478,25 +513,29 @@ def add_reading(book_id, date_read, rating, note=None):
     return cur.lastrowid
 
 
-def update_reading(reading_id, date_read, rating, note=None):
+def update_reading(reading_id, date_read, rating, note=None, book_id=None):
     db = get_db()
     reading = get_reading(reading_id)
+    if not reading or (book_id is not None and reading["book_id"] != book_id):
+        return False
     db.execute(
         "UPDATE book_readings SET date_read=?, rating=?, note=? WHERE id=?",
         (date_read, rating, note, reading_id),
     )
     db.commit()
-    if reading:
-        recompute_book_rating(reading["book_id"])
+    recompute_book_rating(reading["book_id"])
+    return True
 
 
-def delete_reading(reading_id):
+def delete_reading(reading_id, book_id=None):
     db = get_db()
     reading = get_reading(reading_id)
+    if not reading or (book_id is not None and reading["book_id"] != book_id):
+        return False
     db.execute("DELETE FROM book_readings WHERE id=?", (reading_id,))
     db.commit()
-    if reading:
-        recompute_book_rating(reading["book_id"])
+    recompute_book_rating(reading["book_id"])
+    return True
 
 
 def recompute_book_rating(book_id):
@@ -804,11 +843,16 @@ def update_profile(username, bio=None, photo_path=None, keep_photo=True,
 def get_favorite_books():
     """Devuelve los hasta 4 libros favoritos del perfil, en orden, salteando huecos."""
     profile = get_profile()
-    ids = [profile["fav_book_1"], profile["fav_book_2"], profile["fav_book_3"], profile["fav_book_4"]]
-    books = []
-    for bid in ids:
-        if bid:
-            b = get_book(bid)
-            if b:
-                books.append(b)
-    return books
+    ids = [
+        bid for bid in (
+            profile["fav_book_1"], profile["fav_book_2"],
+            profile["fav_book_3"], profile["fav_book_4"],
+        ) if bid
+    ]
+    if not ids:
+        return []
+    db = get_db()
+    placeholders = ",".join("?" for _ in ids)
+    rows = db.execute(f"SELECT * FROM books WHERE id IN ({placeholders})", ids).fetchall()
+    by_id = {row["id"]: row for row in rows}
+    return [by_id[bid] for bid in ids if bid in by_id]

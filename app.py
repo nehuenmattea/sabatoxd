@@ -21,6 +21,8 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 import database as db
+import updater
+from version import APP_VERSION
 
 # Carpeta con el código (dentro del ejecutable si está empaquetado; de solo lectura).
 # Ahí viven las plantillas y el CSS/JS, que no cambian en tiempo de ejecución.
@@ -49,6 +51,7 @@ app = Flask(
     static_folder=os.path.join(RESOURCE_DIR, "static"),
 )
 app.secret_key = "estanteria-local-secret"  # solo se usa para mensajes flash locales
+app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 app.teardown_appcontext(db.close_db)
 
 # Colores de placeholder para portadas no subidas (tonos papel cálidos)
@@ -139,11 +142,16 @@ app.jinja_env.globals["max_genres"] = db.MAX_GENRES_PER_BOOK
 
 @app.context_processor
 def inject_profile():
-    """Deja el perfil disponible en todas las plantillas (foto/nombre en el header)."""
+    """Deja el perfil, la versión y la fecha actual disponibles en todas las plantillas."""
     try:
-        return {"current_profile": db.get_profile()}
+        profile = db.get_profile()
     except sqlite3.OperationalError:
-        return {"current_profile": None}
+        profile = None
+    return {
+        "current_profile": profile,
+        "app_version": APP_VERSION,
+        "today": today_iso(),
+    }
 
 
 def format_rating(value):
@@ -299,16 +307,16 @@ def new_book():
         db.set_book_genres(book_id, genre_ids)
         db.set_book_authors(book_id, author_names)
 
-        if rating > 0 or date_read:
+        if rating > 0 or date_read or reading_note:
             db.add_reading(book_id, date_read, rating, reading_note)
 
         db.log_activity("book_added", f'Se agregó el libro "{data["title"]}".')
 
         # Si se abrió el formulario desde una lista específica, agregarlo ahí
         add_to_list = request.args.get("list_id") or request.form.get("list_id")
-        if add_to_list:
+        if add_to_list and str(add_to_list).isdigit():
             db.add_book_to_list(int(add_to_list), book_id)
-            return redirect(url_for("list_detail", list_id=add_to_list))
+            return redirect(url_for("list_detail", list_id=int(add_to_list)))
 
         flash(f'"{data["title"]}" se agregó a tu estantería.', "success")
         return redirect(url_for("book_detail", book_id=book_id))
@@ -429,10 +437,11 @@ def edit_reading(book_id, reading_id):
     date_read, rating, note, error = parse_reading_form(request.form)
     if error:
         flash(error, "error")
-    else:
-        db.update_reading(reading_id, date_read, rating, note)
+    elif db.update_reading(reading_id, date_read, rating, note, book_id=book_id):
         db.log_activity("reading_edited", f'Se editó una lectura de "{book["title"]}".')
         flash("Lectura actualizada.", "success")
+    else:
+        flash("No se encontró esa lectura.", "error")
     return redirect(url_for("book_detail", book_id=book_id))
 
 
@@ -441,9 +450,9 @@ def delete_reading_route(book_id, reading_id):
     book = db.get_book(book_id)
     if not book:
         abort(404)
-    db.delete_reading(reading_id)
-    db.log_activity("reading_deleted", f'Se eliminó una lectura de "{book["title"]}".')
-    flash("Lectura eliminada.", "success")
+    if db.delete_reading(reading_id, book_id=book_id):
+        db.log_activity("reading_deleted", f'Se eliminó una lectura de "{book["title"]}".')
+        flash("Lectura eliminada.", "success")
     return redirect(url_for("book_detail", book_id=book_id))
 
 
@@ -830,12 +839,40 @@ def restore_backup():
     except OSError:
         pass
 
+    # Limpiar archivos auxiliares de SQLite si existieran
+    for suffix in ("-wal", "-shm", "-journal"):
+        aux = db.DB_PATH + suffix
+        if os.path.exists(aux):
+            try:
+                os.remove(aux)
+            except OSError:
+                pass
+
     shutil.move(tmp_path, db.DB_PATH)
     db.init_db()  # aplica migraciones a la base recién restaurada si hace falta
     db.log_activity("db_restored", "Se restauró la base de datos desde una copia de seguridad.")
 
     flash("Base de datos restaurada correctamente. Se guardó una copia de la anterior por las dudas.", "success")
     return redirect(url_for("index"))
+
+
+# ---------------------------------------------------------------------------
+# ACTUALIZACIONES
+# ---------------------------------------------------------------------------
+
+@app.route("/api/actualizaciones/verificar", methods=["GET"])
+def check_updates_api():
+    base_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else RESOURCE_DIR
+    return jsonify(updater.check_for_updates(base_dir))
+
+
+@app.route("/api/actualizaciones/aplicar", methods=["POST"])
+def apply_update_api():
+    base_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else RESOURCE_DIR
+    payload = request.get_json(silent=True) or {}
+    download_url = payload.get("download_url")
+    ok, message = updater.apply_update_and_restart(base_dir, download_url=download_url)
+    return jsonify({"ok": ok, "message": message, "restarting": ok})
 
 
 @app.errorhandler(404)
